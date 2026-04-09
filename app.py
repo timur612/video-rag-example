@@ -51,7 +51,13 @@ if _env_path.exists():
         _line = _line.strip()
         if _line and not _line.startswith("#") and "=" in _line:
             _k, _v = _line.split("=", 1)
-            os.environ.setdefault(_k.strip(), _v.strip().strip('"').strip("'"))
+            _key = _k.strip()
+            # Only load the key required by this app from .env.
+            if _key != "OPENROUTER_API_KEY":
+                continue
+            _value = _v.strip().strip('"').strip("'").strip()
+            if _value:
+                os.environ.setdefault("OPENROUTER_API_KEY", _value)
 
 OPENROUTER_API_KEY  = os.environ.get("OPENROUTER_API_KEY", "")
 OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
@@ -93,6 +99,24 @@ def _extract_json_candidate(text: str) -> str:
     if start != -1 and end != -1 and end > start:
         return text[start : end + 1].strip()
     return text.strip()
+
+
+def _read_api_key_file(path: str) -> str:
+    p = Path(path)
+    if not p.exists():
+        raise FileNotFoundError(f"API key file not found: {p}")
+    if not p.is_file():
+        raise ValueError(f"API key path must be a file: {p}")
+    value = p.read_text(encoding="utf-8").strip()
+    if not value:
+        raise ValueError(f"API key file is empty: {p}")
+    return value
+
+
+def _resolve_startup_api_key(api_key_file: str = "") -> str:
+    if api_key_file:
+        return _read_api_key_file(api_key_file)
+    return OPENROUTER_API_KEY.strip()
 
 
 def _normalize_query_plan(result: dict, query: str) -> dict:
@@ -577,7 +601,7 @@ def _print_console_results(
     print(f"Summary: {summary}")
 
 
-def _run_headless_mode(args: argparse.Namespace) -> None:
+def _run_headless_mode(args: argparse.Namespace, startup_api_key: str) -> None:
     use_llm_rewrite = not args.disable_llm_rewrite
     use_vlm = not args.disable_vlm
 
@@ -604,7 +628,7 @@ def _run_headless_mode(args: argparse.Namespace) -> None:
                     query=query,
                     use_vlm=use_vlm,
                     use_llm_rewrite=use_llm_rewrite,
-                    api_key=args.api_key,
+                    api_key=startup_api_key,
                 )
                 for rank, r in enumerate(results, 1):
                     score = float(r.get("vlm_score", r.get("faiss_score", 0.0)))
@@ -647,7 +671,7 @@ def _run_headless_mode(args: argparse.Namespace) -> None:
         query=args.query,
         use_vlm=use_vlm,
         use_llm_rewrite=use_llm_rewrite,
-        api_key=args.api_key,
+        api_key=startup_api_key,
     )
     _print_console_results(args.query, results, summary, plan, use_llm_rewrite)
 
@@ -804,7 +828,7 @@ def build_ui() -> gr.Blocks:
                             value=str(DATA_DIR), label="Папка с видео (data_dir)"
                         )
                     api_key_box = gr.Textbox(
-                        value=OPENROUTER_API_KEY,
+                        value="",
                         label="OpenRouter API Key",
                         type="password",
                         placeholder="sk-or-v1-...",
@@ -882,7 +906,11 @@ def parse_args():
     p.add_argument("--vlm_model", default=DEFAULT_LLM_MODEL)
     p.add_argument("--top_k",     type=int, default=5)
     p.add_argument("--candidates",type=int, default=15)
-    p.add_argument("--api_key",   default="", help="OpenRouter API key override")
+    p.add_argument(
+        "--api_key_file",
+        default="",
+        help="Path to file containing OpenRouter API key (safer than CLI argument)",
+    )
     p.add_argument(
         "--disable_vlm",
         action="store_true",
@@ -906,6 +934,7 @@ def parse_args():
 
 def main():
     args = parse_args()
+    startup_api_key = _resolve_startup_api_key(api_key_file=args.api_key_file)
     init_runtime(
         db_dir=args.db_dir,
         data_dir=args.data_dir,
@@ -914,13 +943,13 @@ def main():
         vlm_model=args.vlm_model,
         top_k=args.top_k,
         candidates=args.candidates,
-        api_key=args.api_key,
+        api_key=startup_api_key,
         disable_vlm=args.disable_vlm,
     )
 
     try:
         if args.no_ui:
-            _run_headless_mode(args)
+            _run_headless_mode(args, startup_api_key)
         else:
             print("Ready! Starting Gradio …\n")
             demo = build_ui()

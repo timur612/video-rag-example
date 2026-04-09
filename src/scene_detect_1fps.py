@@ -42,8 +42,9 @@ def _normalize_video_id(video_name: str) -> str:
 
 
 def _load_transcript_windows(
-    pkl_path: Path,
+    mapping_path: Path,
     video_name: str,
+    allow_unsafe_pickle: bool = False,
 ) -> List[Dict[str, object]]:
     """
     Load transcript segments [start, end, text] for one video from .pkl.
@@ -51,14 +52,26 @@ def _load_transcript_windows(
     Each item:
         {"start": float, "end": float, "text": str}
     """
-    if not pkl_path.exists():
+    if not mapping_path.exists():
         return []
 
     video_id = _normalize_video_id(video_name)
     rows: List[Dict[str, object]] = []
 
-    with pkl_path.open("rb") as f:
-        obj = pickle.load(f)
+    ext = mapping_path.suffix.lower()
+    if ext == ".json":
+        with mapping_path.open(encoding="utf-8") as f:
+            obj = json.load(f)
+    elif ext in {".pkl", ".pickle"}:
+        if not allow_unsafe_pickle:
+            raise ValueError(
+                "Refusing to load pickle transcript mapping without explicit opt-in. "
+                "Use .json or pass --allow_unsafe_pickle for trusted files only."
+            )
+        with mapping_path.open("rb") as f:
+            obj = pickle.load(f)
+    else:
+        return []
 
     if not isinstance(obj, dict):
         return []
@@ -123,6 +136,7 @@ def detect_scenes_1fps(
     video_path: str,
     output_dir: str,
     transcript_pkl: str = "data/transcript.pkl",
+    allow_unsafe_pickle: bool = False,
 ) -> List[Dict]:
     """
     Create one scene per second and attach transcript by overlapping segment windows.
@@ -159,8 +173,9 @@ def detect_scenes_1fps(
             pkl_path = fallback
 
     transcript_rows = _load_transcript_windows(
-        pkl_path=pkl_path,
+        mapping_path=pkl_path,
         video_name=video_path_p.name,
+        allow_unsafe_pickle=allow_unsafe_pickle,
     )
 
     scenes: List[Dict] = []
@@ -201,7 +216,12 @@ if __name__ == "__main__":
     parser.add_argument(
         "--transcript_pkl",
         default="data/transcript.pkl",
-        help="Pickle with transcript segments",
+        help="Transcript mapping path (.json preferred; .pkl requires --allow_unsafe_pickle)",
+    )
+    parser.add_argument(
+        "--allow_unsafe_pickle",
+        action="store_true",
+        help="Allow loading .pkl transcript mapping (unsafe for untrusted files).",
     )
     args = parser.parse_args()
 
@@ -209,6 +229,7 @@ if __name__ == "__main__":
         video_path=args.video,
         output_dir=args.output_dir,
         transcript_pkl=args.transcript_pkl,
+        allow_unsafe_pickle=args.allow_unsafe_pickle,
     )
 
     out_json = Path(args.output_dir) / f"{Path(args.video).stem}_scenes.json"

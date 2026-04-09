@@ -74,10 +74,15 @@ pip install -r requirements.txt
 > ```bash
 > export OPENROUTER_API_KEY="sk-or-..."
 > ```
-> или положите в локальный `.env` (файл уже исключён из git):
+> или через локальный `.env` (рекомендуется для проекта):
+> ```bash
+> cp .env.example .env
+> ```
+> затем укажите ключ в `.env`:
 > ```env
 > OPENROUTER_API_KEY=sk-or-...
 > ```
+> `.env` уже исключён из git и не попадёт в репозиторий.
 >
 > Для локального PostgreSQL:
 > ```bash

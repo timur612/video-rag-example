@@ -116,7 +116,12 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--offline_models", action="store_true",
                    help="Load models from local cache only (no internet downloads)")
     p.add_argument("--transcripts_pkl", default=None,
-                   help="Path to precomputed transcripts.pkl. If set, ASR stage is skipped.")
+                   help="Path to precomputed transcript mapping (.json preferred; .pkl requires --allow_unsafe_pickle). If set, ASR stage is skipped.")
+    p.add_argument(
+        "--allow_unsafe_pickle",
+        action="store_true",
+        help="Allow loading .pkl transcript mappings (unsafe for untrusted files).",
+    )
     p.add_argument("--whisper_model",   default="base",
                    choices=["tiny", "base", "small", "medium", "large-v3"])
     p.add_argument("--language",        default=None,
@@ -275,15 +280,31 @@ def _attach_transcript_segments_to_scenes(
 def _attach_precomputed_transcripts(
     all_scenes: list[dict[str, Any]],
     transcripts_pkl: str,
+    allow_unsafe_pickle: bool = False,
 ) -> tuple[int, int]:
     pkl_path = Path(transcripts_pkl)
     if not pkl_path.exists():
         raise FileNotFoundError(f"transcripts.pkl not found: {pkl_path}")
 
-    with open(pkl_path, "rb") as f:
-        raw = pickle.load(f)
+    if pkl_path.suffix.lower() == ".json":
+        with open(pkl_path, encoding="utf-8") as f:
+            raw = json.load(f)
+    elif pkl_path.suffix.lower() in {".pkl", ".pickle"}:
+        if not allow_unsafe_pickle:
+            raise ValueError(
+                "Refusing to load pickle transcript mapping without explicit opt-in. "
+                "Use .json instead, or pass --allow_unsafe_pickle if you fully trust the file source."
+            )
+        with open(pkl_path, "rb") as f:
+            raw = pickle.load(f)
+    else:
+        raise ValueError(
+            f"Unsupported transcript mapping format: {pkl_path.suffix!r}. "
+            "Use .json (recommended) or .pkl/.pickle with --allow_unsafe_pickle."
+        )
+
     if not isinstance(raw, dict):
-        raise TypeError(f"Expected dict in transcripts.pkl, got {type(raw)}")
+        raise TypeError(f"Expected dict in transcript mapping, got {type(raw)}")
 
     transcript_map = _build_transcript_map(raw)
     if not transcript_map:
@@ -393,7 +414,11 @@ def main() -> None:
     # ── Step 2 : ASR or precomputed transcripts ─────────────────────────────
     if args.transcripts_pkl:
         print("\n[2/4] Attaching precomputed transcripts from transcripts.pkl …")
-        filled, covered_videos = _attach_precomputed_transcripts(all_scenes, args.transcripts_pkl)
+        filled, covered_videos = _attach_precomputed_transcripts(
+            all_scenes,
+            args.transcripts_pkl,
+            allow_unsafe_pickle=args.allow_unsafe_pickle,
+        )
         with open(scenes_json, "w", encoding="utf-8") as f:
             json.dump(all_scenes, f, ensure_ascii=False, indent=2)
         print(
